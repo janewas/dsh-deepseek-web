@@ -4,218 +4,240 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { apply } from '../index.js'
-import { chatThermo, createFakeContext, makeExportZip } from './helpers.mjs'
+import { SESSION_RECORD_KEY } from '../lib/session.js'
 
-function makeAccount() {
-  const state = {
-    token: 'secret-token-one',
-    exports: 0,
-    reads: 0,
-    downloads: 0,
-    status: 'finished',
-    exportedAt: 1796000000000,
-    client: null,
+const TOKEN = 'tool-test-token-aaaaaaaaaaaaaaaa'
+const TOKEN_FILE_VALUE = 'tool-file-token-bbbbbbbbbbbbbbbbb'
+
+function jsonResponse(payload, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+function sseResponse(text) {
+  return new Response(text, {
+    status: 200,
+    headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+  })
+}
+
+function makeFetch() {
+  const users = {
+    [TOKEN]: { id: 'user-a', email: 'a***@example.test' },
+    [TOKEN_FILE_VALUE]: { id: 'user-a', email: 'a***@example.test' },
+  }
+  return async (url, init) => {
+    const parsed = new URL(String(url))
+    if (parsed.pathname === '/api/v0/users/current') {
+      const token = String(init?.headers?.authorization ?? '').replace(/^Bearer /, '')
+      const user = users[token]
+      return user === undefined
+        ? jsonResponse({ code: 40003, msg: 'INVALID_TOKEN', data: null })
+        : jsonResponse({
+          code: 0,
+          data: { biz_code: 0, biz_data: { ...user, mobile_number: null, token: 'server-echo' } },
+        })
+    }
+    if (parsed.pathname === '/api/v0/chat_session/fetch_page') {
+      return jsonResponse({
+        code: 0,
+        data: {
+          biz_code: 0,
+          biz_data: {
+            chat_sessions: [
+              { id: 's1', title: '今晚聊的物理化学', pinned: false, updated_at: 1798000000 },
+              { id: 's2', title: '旅行计划', pinned: false, updated_at: 1797000000 },
+            ],
+            has_more: false,
+          },
+        },
+      })
+    }
+    if (parsed.pathname === '/api/v0/chat/history_messages') {
+      return jsonResponse({
+        code: 0,
+        data: {
+          biz_code: 0,
+          biz_data: {
+            chat_session: {
+              id: 's1',
+              title: '今晚聊的物理化学',
+              current_message_id: 2,
+              updated_at: 1798000000,
+              pinned: false,
+            },
+            chat_messages: [
+              {
+                message_id: 1,
+                parent_id: null,
+                role: 'USER',
+                status: 'FINISHED',
+                fragments: [{ type: 'REQUEST', content: '帮我总结热力学第一定律' }],
+              },
+              {
+                message_id: 2,
+                parent_id: 1,
+                role: 'ASSISTANT',
+                status: 'FINISHED',
+                fragments: [
+                  { type: 'THINK', content: '先回忆能量守恒。' },
+                  { type: 'RESPONSE', content: '热力学第一定律是能量守恒定律在热现象中的表述。' },
+                ],
+              },
+            ],
+          },
+        },
+      })
+    }
+    if (parsed.pathname === '/api/v0/index/prepare') {
+      return jsonResponse({ code: 0, data: { biz_code: 0, biz_data: null } })
+    }
+    if (parsed.pathname === '/api/v0/index/query') {
+      const item = {
+        chat_session_id: 's1',
+        message_id: 2,
+        message_role: 'ASSISTANT',
+        timestamp: 1798000002,
+        seq_id: '1',
+        chat_session_title: { parts: [{ text: '今晚聊的物理化学' }], is_begin: true, is_end: true },
+        content: {
+          parts: [{ text: '热力学', highlight: true }, { text: '第一定律是能量守恒', highlight: false }],
+          is_begin: true,
+          is_end: true,
+        },
+        is_think: false,
+        files: [],
+        branch_index: 1,
+        total_branches: 1,
+      }
+      return sseResponse([
+        'event: item\ndata: ' + JSON.stringify(item) + '\n\n',
+        'event: status\ndata: {"queried_seq_id":"0"}\n\n',
+        'event: close\ndata: {"close_reason":"success"}\n\n',
+      ].join(''))
+    }
+    throw new Error(`unexpected test request ${parsed.pathname}`)
+  }
+}
+
+function makeCtx() {
+  const records = new Map([[
+    SESSION_RECORD_KEY,
+    {
+      kind: 'grant',
+      payload: {
+        version: 1,
+        token: TOKEN,
+        userId: 'user-a',
+        email: 'a***@example.test',
+        source: 'deepseek-app',
+        updatedAt: 1798000000000,
+      },
+    },
+  ]])
+  const credentials = {
+    async readRecord(key) { return records.get(key) },
+    async modifyRecord(key, mutate) {
+      const next = await mutate(records.get(key))
+      if (next !== undefined) records.set(key, next)
+      return records.get(key)
+    },
+    async deleteRecord(key) { records.delete(key) },
   }
   const account = {
     async getPlatformSession() {
-      return { origin: 'https://platform.deepseek.com', token: state.token, userId: 'user-1' }
+      return { origin: 'https://platform.deepseek.com', token: 'platform-token', userId: 'user-a' }
     },
     async getDeviceIdentity() {
-      return { userId: 'user-1', osVersion: 'test' }
-    },
-    openChatHistoryExport(client) {
-      state.client = client
-      return {
-        async request() {
-          state.exports++
-          return state.exports === 1 ? 'created' : 'exists'
-        },
-        async read() {
-          state.reads++
-          if (state.status === 'running') return { status: 'running' }
-          if (state.status === 'none') return { status: 'none' }
-          return { status: 'finished', downloadUrl: 'https://export.example.test/archive.zip', exportedAt: state.exportedAt }
-        },
-      }
+      return { userId: 'user-a', osVersion: 'test' }
     },
   }
-  return { state, account }
-}
-
-function installFetch(fixture, state) {
-  const previous = globalThis.fetch
-  globalThis.fetch = async (input) => {
-    assert.equal(String(input), 'https://export.example.test/archive.zip')
-    state.downloads++
-    return new Response(new Uint8Array(fixture.bytes), {
-      status: 200,
-      headers: { 'content-length': String(fixture.bytes.length), 'content-type': 'application/zip' },
-    })
+  const tools = new Map()
+  const ctx = {
+    tools: {
+      register(definition) {
+        tools.set(definition.name, definition)
+        return () => tools.delete(definition.name)
+      },
+    },
+    effect(effect) {
+      effect()
+    },
+    get(name) {
+      if (name === 'credentials') return credentials
+      if (name === 'deepseekAccount') return account
+      return undefined
+    },
   }
-  return () => {
-    globalThis.fetch = previous
-  }
+  return { ctx, tools, records }
 }
 
-async function call(tool, name, args, signal = AbortSignal.timeout(30_000)) {
-  return tool.execute({ action: name, ...args }, { signal })
-}
-
-test('tool reuses the DSH DeepSeek account, caches, lists, searches and reads', async () => {
-  const fixture = await makeExportZip()
-  const cacheDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-deepseek-web-cache-'))
-  const { state, account } = makeAccount()
-  const restoreFetch = installFetch(fixture, state)
+test('deepseek_web reads live list, search, history and login through the DSH account', async () => {
+  const previousFetch = globalThis.fetch
+  const fetchImpl = makeFetch()
+  globalThis.fetch = fetchImpl
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-deepseek-web-tool-'))
+  const { ctx, tools, records } = makeCtx()
   try {
-    const { ctx, tools } = createFakeContext(account)
-    apply(ctx, { cacheDirectory, maxArchiveBytes: 10_000_000, syncWaitSeconds: 0, pollIntervalMs: 200 })
+    apply(ctx, { requestTimeoutMs: 5000, deviceSshHost: 'termux' })
     const tool = tools.get('deepseek_web')
     assert.ok(tool)
     assert.deepEqual(tool.parameters.required, ['action'])
+    assert.deepEqual(tool.parameters.properties.action.enum, ['status', 'login', 'logout', 'list', 'search', 'get'])
 
-    const status = JSON.parse(await call(tool, 'status'))
-    assert.equal(status.account.signedIn, true)
-    assert.equal(status.account.serviceAvailable, true)
-    assert.equal(status.cache.available, false)
-    assert.match(status.notes.join(' '), /自动向 DeepSeek 请求导出/)
-    assert.equal(status.account.userId, 'user-1')
+    const status = JSON.parse(await tool.execute({ action: 'status' }, {}))
+    assert.equal(status.dshAccount.signedIn, true)
+    assert.equal(status.dshAccount.userId, 'user-a')
+    assert.equal(status.webSession.valid, true)
+    assert.equal(status.webSession.accountId, 'user-a')
+    assert.ok(!JSON.stringify(status).includes(TOKEN))
 
-    const firstList = JSON.parse(await call(tool, 'list', {}))
-    assert.equal(firstList.total, 2)
-    assert.equal(firstList.returned, 2)
-    assert.equal(firstList.items[0].title, '旅行计划')
-    assert.equal(firstList.items[1].title, '物理化学复习')
-    assert.equal(firstList.items[1].pinned, true)
-    assert.equal(state.exports, 1)
-    assert.equal(state.downloads, 1)
-    assert.equal(state.client.locale, 'zh_CN')
-    assert.equal(typeof state.client.version, 'string')
-    assert.equal(typeof state.client.timezoneOffsetSeconds, 'number')
+    const list = JSON.parse(await tool.execute({ action: 'list', query: '物理' }, {}))
+    assert.equal(list.query, '物理')
+    assert.equal(list.returned, 1)
+    assert.equal(list.hasMore, false)
+    assert.equal(list.items[0].id, 's1')
+    assert.equal(list.items[0].title, '今晚聊的物理化学')
+    assert.match(list.items[0].updatedAt, /^2026-/)
+    assert.ok(!JSON.stringify(list).includes(TOKEN))
 
-    const secondList = JSON.parse(await call(tool, 'list', {}))
-    assert.equal(secondList.total, 2)
-    assert.equal(state.exports, 1)
-    assert.equal(state.downloads, 1)
+    const search = JSON.parse(await tool.execute({ action: 'search', query: '热力学' }, {}))
+    assert.equal(search.query, '热力学')
+    assert.equal(search.returned, 1)
+    assert.equal(search.hasMore, false)
+    assert.equal(search.items[0].id, 's1')
+    assert.equal(search.items[0].matches[0].messageId, 2)
+    assert.equal(search.items[0].matches[0].roleLabel, 'DeepSeek')
+    assert.match(search.items[0].matches[0].snippet, /热力学/)
+    assert.ok(!JSON.stringify(search).includes(TOKEN))
 
-    const filtered = JSON.parse(await call(tool, 'list', { query: '物理' }))
-    assert.equal(filtered.total, 1)
-    assert.equal(filtered.items[0].title, '物理化学复习')
+    const got = await tool.execute({ action: 'get', id: 's1', messageId: 2, includeThinking: true }, {})
+    assert.match(got, /# 今晚聊的物理化学/)
+    assert.match(got, /在线读取于/)
+    assert.match(got, /### \[2\] DeepSeek/)
+    assert.match(got, /先回忆能量守恒/)
+    assert.match(got, /热力学第一定律是能量守恒定律/)
 
-    const search = JSON.parse(await call(tool, 'search', { query: '热力学 公式' }))
-    assert.equal(search.total, 1)
-    assert.equal(search.items[0].id, chatThermo.id)
-    assert.ok(search.items[0].matches.length >= 1)
-    assert.ok(search.items[0].matches.some((match) => match.snippet.includes('公式')))
+    const tokenFile = path.join(directory, 'token.txt')
+    await fs.writeFile(tokenFile, `userToken: ${TOKEN_FILE_VALUE}`)
+    const login = JSON.parse(await tool.execute({
+      action: 'login',
+      tokenFile,
+    }, { agent: { session: { header: { cwd: directory } } } }))
+    assert.equal(login.ok, true)
+    assert.equal(login.account.userId, 'user-a')
+    assert.equal(login.account.source, 'token-file')
+    assert.equal(records.get(SESSION_RECORD_KEY).payload.token, TOKEN_FILE_VALUE)
+    assert.ok(!JSON.stringify(login).includes(TOKEN_FILE_VALUE))
 
-    const titleOnlySearch = JSON.parse(await call(tool, 'search', { query: '旅行' }))
-    assert.equal(titleOnlySearch.total, 1)
-    assert.equal(titleOnlySearch.items[0].titleMatched, true)
-
-    const head = await call(tool, 'get', { id: chatThermo.id, messageStart: 1, messageLimit: 1 })
-    assert.match(head, /# 物理化学复习/)
-    assert.match(head, /### \[1\] 用户/)
-    assert.match(head, /messageStart=2/)
-    assert.doesNotMatch(head, /旁支/)
-
-    const full = await call(tool, 'get', { id: chatThermo.id, includeThinking: true })
-    assert.match(full, /思考过程/)
-    assert.match(full, /公式为 ΔU = Q \+ W/)
-
-    const detailed = await call(tool, 'get', { id: chatThermo.id, includeToolCalls: true })
-    assert.match(detailed, /网页搜索/)
-    assert.match(detailed, /热力学课程/)
-
-    // A different DSH DeepSeek grant retires the cache instead of serving the
-    // previous account's conversations.
-    state.token = 'secret-token-two'
-    const afterSwitch = JSON.parse(await call(tool, 'list', {}))
-    assert.equal(afterSwitch.total, 2)
-    assert.equal(state.exports, 2)
-    assert.equal(state.downloads, 2)
-    const afterStatus = JSON.parse(await call(tool, 'status'))
-    assert.equal(afterStatus.cache.accountMatches, true)
-
-    const allOutputs = [JSON.stringify(status), JSON.stringify(firstList), search ? JSON.stringify(search) : '', head, full]
-    assert.ok(!allOutputs.join('\n').includes('secret-token'))
-    assert.ok(!allOutputs.join('\n').includes('secret-token-two'))
+    const logout = JSON.parse(await tool.execute({ action: 'logout' }, {}))
+    assert.equal(logout.ok, true)
+    assert.equal(logout.removed, true)
+    assert.equal(records.has(SESSION_RECORD_KEY), false)
   } finally {
-    restoreFetch()
-    await fixture.cleanup()
-    await fs.rm(cacheDirectory, { recursive: true, force: true })
-  }
-})
-
-test('a pending export is reported without throwing away the existing cache', async () => {
-  const fixture = await makeExportZip()
-  const cacheDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-deepseek-web-cache-'))
-  const { state, account } = makeAccount()
-  const restoreFetch = installFetch(fixture, state)
-  try {
-    const { ctx, tools } = createFakeContext(account)
-    apply(ctx, { cacheDirectory, maxArchiveBytes: 10_000_000, syncWaitSeconds: 0, pollIntervalMs: 200 })
-    const tool = tools.get('deepseek_web')
-    await call(tool, 'list', {}) // populate the cache
-
-    state.status = 'running'
-    const pending = JSON.parse(await call(tool, 'sync', { waitSeconds: 0 }))
-    assert.equal(pending.synced, false)
-    assert.equal(pending.pending, true)
-    assert.equal(pending.serverStatus, 'running')
-    assert.equal(pending.existingCache.chatCount, 2)
-
-    const refreshPending = JSON.parse(await call(tool, 'list', { refresh: true, waitSeconds: 0 }))
-    assert.equal(refreshPending.total, 2)
-    assert.equal(refreshPending.syncPending, true)
-    assert.match(refreshPending.note, /上一次导出/)
-
-    state.status = 'finished'
-    const refreshed = JSON.parse(await call(tool, 'sync', { waitSeconds: 0 }))
-    assert.equal(refreshed.synced, true)
-    assert.equal(refreshed.chatCount, 2)
-    assert.equal(state.downloads, 2)
-  } finally {
-    restoreFetch()
-    await fixture.cleanup()
-    await fs.rm(cacheDirectory, { recursive: true, force: true })
-  }
-})
-
-test('a first query with a pending export fails with a retry hint, then succeeds', async () => {
-  const fixture = await makeExportZip()
-  const cacheDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-deepseek-web-cache-'))
-  const { state, account } = makeAccount()
-  const restoreFetch = installFetch(fixture, state)
-  try {
-    const { ctx, tools } = createFakeContext(account)
-    apply(ctx, { cacheDirectory, maxArchiveBytes: 10_000_000, syncWaitSeconds: 0, pollIntervalMs: 200 })
-    const tool = tools.get('deepseek_web')
-    state.status = 'running'
-    await assert.rejects(
-      () => call(tool, 'list', {}),
-      /DeepSeek 仍在生成聊天记录导出/,
-    )
-    state.status = 'finished'
-    const result = JSON.parse(await call(tool, 'list', {}))
-    assert.equal(result.total, 2)
-  } finally {
-    restoreFetch()
-    await fixture.cleanup()
-    await fs.rm(cacheDirectory, { recursive: true, force: true })
-  }
-})
-
-test('status and queries explain a missing DeepSeek account service', async () => {
-  const cacheDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-deepseek-web-cache-'))
-  try {
-    const { ctx, tools } = createFakeContext(undefined)
-    apply(ctx, { cacheDirectory })
-    const tool = tools.get('deepseek_web')
-    const status = JSON.parse(await call(tool, 'status'))
-    assert.equal(status.account.serviceAvailable, false)
-    assert.equal(status.account.signedIn, false)
-    assert.match(status.notes.join(' '), /没有挂载 DeepSeek 账号服务/)
-    await assert.rejects(() => call(tool, 'list', {}), /没有挂载 DeepSeek 账号服务/)
-  } finally {
-    await fs.rm(cacheDirectory, { recursive: true, force: true })
+    globalThis.fetch = previousFetch
+    await fs.rm(directory, { recursive: true, force: true })
   }
 })

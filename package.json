@@ -1,9 +1,9 @@
 {
   "name": "@local/dsh-deepseek-web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Read-only access to DeepSeek website chat history through the DeepSeek account already signed in to DSH.",
+  "description": "Live read-only access to DeepSeek website chat history through the DeepSeek account already signed in to DSH.",
   "icon": "./icon.svg",
   "exports": {
     ".": "./index.js",

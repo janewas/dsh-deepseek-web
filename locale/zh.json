@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DeepSeek 网页聊天",
-    "description": "只读访问与 DSH 账号同步的 DeepSeek 网页端（chat.deepseek.com）聊天记录，直接复用 DSH 已登录的 DeepSeek 账号，无需单独登录或导入 Cookie。提供 deepseek_web 工具：list 列出最近对话并按标题过滤，search 按关键词搜索正文，get 按 id 分页读取对话（可选思考过程和工具过程），sync 向 DeepSeek 请求最新导出并刷新本地缓存，status 查看登录与缓存状态。首次查询没有缓存时会自动同步；之后默认读本地导出快照，网页端有新聊天时先 sync 或传 refresh=true。切换 DeepSeek 登录后旧缓存不会被继续使用。缓存包含完整聊天内容，保存在 DSH 主目录的 cache/dsh-deepseek-web 下（仅本机用户可读）。只读，不发送、修改或删除网页端聊天；导出受 DeepSeek 频率限制，可能复用最近一次导出。"
+    "description": "在线只读访问与 DSH 账号同步的 DeepSeek 网页端（chat.deepseek.com）聊天记录，不下载导出包、不缓存聊天。工具 deepseek_web 提供 status、login、list、search、get；网页端与 DSH 使用不同登录凭据，插件会自动从本机 DeepSeek App 同步同一账号的网页登录态并校验账号，也可用 tokenFile 手动提供。"
   }
 }

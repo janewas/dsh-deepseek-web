@@ -1,110 +1,125 @@
 # DeepSeek 网页聊天（DSH 插件）
 
-让 DSH 的 agent 通过 **当前已登录的 DeepSeek 账号**，只读查询 DeepSeek 网页端（chat.deepseek.com）的聊天记录。不需要单独登录网页端、导入 Cookie 或手动下载导出包；账号与 DSH 账号保持同步。
+让 DSH 的 agent **在线**访问 DeepSeek 网页端（chat.deepseek.com）：实时获取对话列表、使用网页端自己的全文搜索、按需读取一条对话的完整消息。
 
-插件提供一个 `deepseek_web` 工具。首次查询会自动向 DeepSeek 请求聊天记录导出并缓存到本机；之后默认读取缓存。DeepSeek 网页端有新聊天时，调用 `action=sync`（或给 `list` / `search` / `get` 传 `refresh=true`）刷新缓存。
+- **不下载导出包，不在本地保存聊天记录。** 每次 `list` / `search` / `get` 都是对 chat.deepseek.com 的在线请求。
+- **账号跟 DSH 走。** 以 DSH 当前登录的 DeepSeek 账号 ID 为准；插件把本机 DeepSeek Android App 中同一账号的网页登录态同步过来，并调用网页端接口验证账号一致。
+- **只读。** 不发消息、不改标题、不删除对话。
 
-## 前置条件
+## 快速开始
 
-- DSH 已挂载 DeepSeek 账号服务，并且已经在 **设置 → 账号与余额** 登录 DeepSeek 账号（使用 API Key 不算登录账号）。
-- DSH 登录的这个 DeepSeek 账号就是网页端有聊天记录的账号。
-- 代理、网络等需要能让 Host 访问 DeepSeek 的账号导出接口和签名下载地址。
+1. 确保 DSH 已在 **设置 → 账号与余额** 登录 DeepSeek 账号；同时手机上的 **DeepSeek App** 也登录这个账号。
+2. 直接对 agent 说：
 
-未登录时工具会直接返回登录指引，不会尝试使用另一个账号。
+   > 用 deepseek_web 在线看看我 DeepSeek 网页端最近的聊天。
+   >
+   > 在 DeepSeek 网页端搜索「物理化学」相关的聊天。
+   >
+   > 读一下 DeepSeek 网页端对话 `<id>` 的第 1 到 20 条消息。
+
+第一次查询时，如果还没有网页登录态，插件会自动从本机 DeepSeek App 导入并验证；之后的查询直接使用已经保存的网页登录态。登录失效时，下一次查询会自动重新导入一次。
+
+> 为什么需要同步一次：DSH 保存的是 DeepSeek **Platform** 授权，而 chat.deepseek.com 使用独立的 **userToken**。把 DSH 的 Platform 授权直接发给 chat.deepseek.com 会返回 `40003 INVALID_TOKEN`，这是实测结果。所以插件读取的是同一账号在 DeepSeek App 里的网页登录态，而不是复用 Platform 授权。
 
 ## 工具
 
-`deepseek_web` 只有一个工具，用 `action` 选择操作。全部只读。
+一个工具 `deepseek_web`，用 `action` 选择操作。全部为在线只读。
 
 | action | 作用 | 主要参数 |
 |---|---|---|
-| `status` | 查看 DeepSeek 登录是否可用、本地缓存是否存在、缓存属于哪个账号、导出时间；不访问网络 | 无 |
-| `sync` | 向 DeepSeek 请求最新聊天记录导出，等待、下载并替换本地缓存 | `waitSeconds` |
-| `list` | 按最近更新时间列出对话 | `query`（标题过滤）、`limit`、`offset`、`refresh`、`waitSeconds` |
-| `search` | 在对话正文中搜索关键词，返回命中的对话和消息片段 | `query`（必填，空格分隔表示全部出现）、`limit`、`offset`、`refresh`、`waitSeconds` |
-| `get` | 按对话 id 读取消息，支持消息分页和字符数上限 | `id`、`messageStart`、`messageLimit`、`maxChars`、`includeThinking`、`includeToolCalls`、`refresh`、`waitSeconds` |
+| `status` | 查看 DSH 账号、网页登录态、账号是否一致，并在线验证网页登录态 | 无 |
+| `login` | 同步/更新网页登录态。默认从本机 DeepSeek App 导入当前 DSH 账号；也可以传入 `tokenFile` | `tokenFile` |
+| `logout` | 只删除本插件保存的网页登录态；不会退出 DSH 或 DeepSeek App | 无 |
+| `list` | 在线列出最近对话；`query` 只过滤标题（空格分隔的词需全部出现） | `query`、`limit`、`offset` |
+| `search` | 使用网页端全文搜索接口在线搜索消息正文，返回命中的对话和消息片段 | `query`（必填）、`limit`、`includeThinking` |
+| `get` | 在线读取一条对话的消息 | `id`、`messageStart`、`messageId`、`messageLimit`、`maxChars`、`includeThinking`、`includeToolCalls` |
 
-示例（由 agent 调用）：
+调用示例：
 
 ```json
-{ "action": "status" }
-{ "action": "list", "query": "物理", "limit": 20 }
-{ "action": "search", "query": "物理化学 作业", "limit": 10 }
+{ "action": "list", "query": "物理", "limit": 10 }
+{ "action": "search", "query": "物理化学 作业", "limit": 5 }
 { "action": "get", "id": "<对话 id>", "messageStart": 1, "messageLimit": 20, "includeThinking": true }
-{ "action": "sync", "waitSeconds": 60 }
+{ "action": "get", "id": "<对话 id>", "messageId": 12 }
 ```
 
-### 查询与缓存语义
+### 在线行为
 
-- `list` / `search` / `get` 优先使用本地缓存。
-- 本地没有缓存、或缓存属于另一个 DeepSeek 登录时，会自动同步一次当前账号的导出；如果此时 DeepSeek 还没生成完，工具会返回“仍在生成”的错误，稍后重试即可。
-- `refresh=true` 会先同步。同步还没完成时，若已有当前账号的旧缓存，会在结果里带 `syncPending: true` 并继续返回旧缓存；若没有可用缓存则报错。
-- `search` 的多个关键词需全部出现在同一对话的标题或正文里（可以分散在不同消息），按最近更新时间返回命中对话；每个对话最多附 3 条正文片段。
-- `get` 只读取当前分支：以导出中的 `current_message_id` 为准，缺失时取最大消息 id。`messageStart` 从 1 开始；消息编号对应分支中的消息序号。`includeThinking` 和 `includeToolCalls` 默认关闭，开启后会多返回思考过程、网页搜索、打开网页和阅读链接；用户消息里的附件名称和大小始终显示。
-- `maxChars` 默认 60000，达到上限时截断并给出下一次 `messageStart` 提示。
+- **list**：调用网页端的对话列表接口，按最近更新时间倒序返回。标题过滤会按网页游标继续向后翻页，最多扫描 30 页（3000 个对话）；返回数之外还有结果时 `hasMore` 为真。在线列表接口不提供可靠的总数，所以结果里没有 `total`。
+- **search**：先让网页端准备搜索索引，再读取网页端的 SSE 搜索结果流。结果按对话分组，每个对话最多保留 3 条消息片段；`limit` 限制返回的对话数。默认跳过思考内容（`is_think`），`includeThinking=true` 时一并返回。搜索结果来自网页端索引，**主要覆盖消息正文**；想按标题找，用 `list` 的 `query`。
+- **get**：请求对话的在线历史，按 `current_message_id` 跟随父节点还原网页当前显示的分支。`messageStart` 从 1 开始；`messageId`（搜索结果里的那条消息）存在时从该消息开始，优先于 `messageStart`。`includeThinking` / `includeToolCalls` 默认关闭，开启后显示思考过程、网页搜索、打开网页和阅读链接；附件只显示文件名和大小。`maxChars` 默认 60000，超过时会截断，并提示继续读取的位置。
+- **status / login / logout**：`status` 会用网页端 `/api/v0/users/current` 检查登录态是否仍然有效；`login` 在写入前验证 userToken 属于当前 DSH 账号；`logout` 只删除 DSH 凭据库里的 `dsh-deepseek-web/session` 记录。
 
-## 账号同步与隐私
+## 账号同步与登录来源
 
-- 导出请求使用 DSH 账号服务 `openChatHistoryExport()` 和当前 DeepSeek 账号的授权，不读取也不打印 Cookie、令牌或导出包中的 `user.json`。
-- 本地缓存按 **当前账号授权的指纹** 绑定。切换 DSH 的 DeepSeek 登录后，旧缓存不会被继续用于查询；下一次查询会自动为新账号同步并替换缓存。
-- 缓存目录默认为 `$DSH_HOME/cache/dsh-deepseek-web`（当前环境是 `/root/.dsh/cache/dsh-deepseek-web`），目录权限 700、文件权限 600。缓存是 DeepSeek 导出的原始 ZIP（`archive.zip`）和少量元数据（`meta.json`）。ZIP 里保留导出包自带的 `user.json`、图片等全部条目；插件只读取 `manifest.json`、`chat_session_index.json` 和 `chat_sessions/*.json`，不读取 `user.json`，也不展示附件内容。需要彻底移除聊天和账号数据副本时，删除这个缓存目录。
-- 缓存在停用或卸载插件后仍然保留。要清除聊天记录副本，停用插件后删除上述缓存目录即可。
-- 工具输出中的聊天内容会进入当前会话日志；这是 agent 读取记录所必需的。
+- 插件通过 DSH 的 `deepseekAccount.getPlatformSession()` 取得当前 DSH 账号 ID（缺少时再读 `getDeviceIdentity()` / `getProfile()`），不把 Platform 授权发给 chat.deepseek.com。
+- 自动导入在手机本机进行：经 `ssh termux` 进入 Termux，再用 `/system/bin/su` 读取 DeepSeek App 的 MMKV 登录文件，提取其中 `id` 等于当前 DSH 账号的 `token`。文件内容只经过 Host 进程内存，不写日志、不出现在工具结果里。
+- 导入的 token 会立刻请求 `https://chat.deepseek.com/api/v0/users/current` 验证；返回账号 ID 必须等于 DSH 账号 ID，才会保存到 DSH 凭据库。
+- 如果 DSH 切换了 DeepSeek 账号，本地保存的网页登录态会因为账号 ID 不一致而失效；下一次查询或 `login` 会自动查找 App 里对应新账号的登录态。App 还停留在旧账号时，登录会失败并提示先让 App 与 DSH 使用同一个账号。
+- 网页接口返回 `40002` / `40003` 时，当前查询会清掉旧 token、从 App 重新导入一次并重试一次；仍失败则提示重新登录。
+- 可关闭自动导入（`appImport: false`），改用 `login` 的 `tokenFile`。
+
+### 手动提供 userToken
+
+如果自动导入不可用，可以从 chat.deepseek.com 的 localStorage 复制 `userToken`，保存到一个仅本人可读的文件（建议 `chmod 600`），然后调用：
+
+```json
+{ "action": "login", "tokenFile": "/path/to/token.txt" }
+```
+
+支持三种文件内容：单独的 token、localStorage 的 JSON（`{"value":"..."}`），或 `userToken: ...`。插件读取并验证账号后写入凭据库；token 不会出现在工具结果里。用完建议删除这个临时文件。
+
+## 隐私与权限
+
+- 网页 userToken 只保存在 DSH 凭据库的 `dsh-deepseek-web/session` 记录里（`.credentials.yaml`，权限由 DSH 凭据存储管理）。`status`、`login`、`list`、`search`、`get` 都不会返回它。
+- 自动导入需要：本机 Termux SSH 通道（SSH 别名默认 `termux`）和 root（默认 `/system/bin/su`）。关闭 `appImport` 后插件不会读取 App 数据。
+- 插件不下载官方聊天记录导出包，也不在磁盘上缓存聊天记录。聊天内容只在一次调用的响应中传给 agent，因此会进入当前会话日志；这是让 agent 读取记录的必然结果。
+- `logout` 只清除本插件的网页登录态，不撤销 DeepSeek App 或 DSH 的登录。
 
 ## 配置
 
-`cordis.patch.yml` 的 `deepseek-web` 行支持以下配置；不写时使用默认值。
+`cordis.patch.yml` 的 `deepseek-web` 行支持以下配置。
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
-| `cacheDirectory` | `$DSH_HOME/cache/dsh-deepseek-web` | 缓存目录。随包 patch 显式设置为 DSH 主目录下的 `cache/dsh-deepseek-web` |
-| `maxArchiveBytes` | `1073741824`（1 GiB） | 允许下载的导出 ZIP 最大字节数。DeepSeek 服务端上限为 5 GiB |
-| `maxEntryBytes` | `268435456`（256 MiB） | 单个 ZIP 条目解压后的最大字节数 |
-| `syncWaitSeconds` | `60` | 未显式传 `waitSeconds` 时，等待 DeepSeek 完成导出的最长时间；最多 600 秒 |
-| `pollIntervalMs` | `2000` | 轮询导出任务的间隔，200–60000 毫秒 |
-
-导出 ZIP 可能很大；修改 `maxArchiveBytes` 前请确认 DSH 缓存所在磁盘有足够空间。
+| `deviceSshHost` | `termux` | 读取 DeepSeek App 登录态使用的 SSH 别名（来自 `~/.ssh/config`） |
+| `appImport` | `true` | 是否允许从本机 DeepSeek App 自动导入网页登录态 |
+| `appTokenPath` | `/data/data/com.deepseek.chat/files/mmkv/mmkv.default` | DeepSeek App 保存登录态的 MMKV 文件 |
+| `suPath` | `/system/bin/su` | 在 Termux 侧取得 root 的 `su` 路径 |
+| `requestTimeoutMs` | `30000` | 单次网页请求超时，5000–120000 毫秒 |
 
 ## 安装
-
-在 DSH 工作区里交给 agent，或使用插件管理器：
 
 ```text
 plugin_manager action=install_bundle target=/root/dsh/dsh-deepseek-web
 ```
 
-也可以在 **设置 → 插件** 里通过「添加插件」选择本地目录 `/root/dsh/dsh-deepseek-web`。安装后插件行 id 为 `deepseek-web`。
-
-安装完成后，直接让 agent 查询即可，例如：
-
-> 用 deepseek_web 看看 DeepSeek 网页端最近聊了什么。
->
-> 搜索我在 DeepSeek 网页端关于「物理化学」的聊天。
+或在 **设置 → 插件** 里「添加插件」选择本地目录 `/root/dsh/dsh-deepseek-web`。插件行 id 为 `deepseek-web`。
 
 ## 行为与限制
 
-- **快照**：查询的是最近一次导出，不是网页端的实时页面。网页端有新内容后需要 `sync` / `refresh=true`。
-- **导出频率**：DeepSeek 可能拒绝短时间内的新导出，此时会复用最近一次已完成的导出；结果里的导出时间仍是那次导出的时间。
-- **只读**：不会发送消息、修改或删除网页端聊天，也不会创建 DSH 会话。需要把聊天导入成 DSH 会话时，请使用 DSH 自带的「导入 DeepSeek 聊天」设置。
-- **分支**：只暴露 `current_message_id` 指向的分支（或最大消息 id 的回退分支），其他重试分支不显示。
-- **格式**：只接受 DeepSeek 导出的 `export_format_version: 3`；DeepSeek 改动导出结构后可能需要更新解析。
-- **搜索范围**：搜索标题和正文（用户消息与 DeepSeek 的回复）；默认不搜索思考过程或工具记录。`get` 可按需显示这些过程。
-- **附件**：工具只显示导出里的图片/文件名称和大小；原始导出 ZIP 仍可能包含附件文件，但插件不会使用它们。
-- **服务端变化**：依赖 DSH 账号服务的 `openChatHistoryExport()` 接口。账号服务不存在或版本不支持时，工具会明确报错。
-- **无 Web UI**：本插件只有 Host 工具，没有侧边栏面板；通过 agent 对话使用。
+- **网页登录凭据独立**：这是 DeepSeek 网页端的协议现实，不是设置问题。自动导入依赖同一台手机上已登录同一账号的 DeepSeek App；否则需要 `tokenFile`。
+- **私有网页接口**：对话列表、全文搜索、历史消息都来自 chat.deepseek.com 的网站接口（`/api/v0/chat_session/fetch_page`、`/api/v0/index/prepare`、`/api/v0/index/query`、`/api/v0/chat/history_messages`）。这些接口不是公开 SDK，DeepSeek 改版后可能需要更新；也受网页端限流影响。
+- **只读当前分支**：`get` 只展示 `current_message_id` 指向的分支。全文搜索可能返回其他分支的消息；此时 `messageId` 可能不在当前分支，`get` 会明确报错，让你改用 `messageStart`。
+- **搜索结果有上限**：`search` 返回的对话数由 `limit` 限制，且最多 50；如果 `hasMore` 为真，可以缩小关键词再搜。
+- **列表标题过滤**：最多向后扫描 3000 个对话；超过这个范围的旧对话没有参与标题过滤。`list` 不提供总数。
+- **附件**：只显示名称和大小，不下载文件内容。
+- **账户导出/导入**：本插件不负责把 DeepSeek 聊天导入成 DSH 会话，也不使用官方导出接口。
 
 ## 文件
 
 | 路径 | 作用 |
 |---|---|
-| `index.js` | Host 入口，注册 `deepseek_web` 工具并分发 action |
-| `lib/store.js` | 账号绑定、导出请求/轮询/下载、缓存读写和状态 |
-| `lib/zip.js` | 零依赖只读 ZIP 解析器（central directory、ZIP64、stored/deflate、CRC） |
-| `lib/chats.js` | 导出索引、当前分支选择、正文搜索、Markdown 渲染 |
-| `cordis.patch.yml` | 插件行与缓存目录配置 |
+| `index.js` | Host 入口：`deepseek_web` 工具、action 分发、在线列表分页 |
+| `lib/api.js` | chat.deepseek.com 在线 API 客户端（JSON + SSE 解析） |
+| `lib/token.js` | 从 DeepSeek App 的 MMKV 提取同一账号 token；tokenFile 解析 |
+| `lib/session.js` | DSH 账号绑定、凭据库读写、App 导入校验、认证失效重试 |
+| `lib/search.js` | 处理网页端全文搜索流，分组和限流 |
+| `lib/render.js` | 当前分支选择、消息 Markdown 渲染、分页/截断 |
+| `cordis.patch.yml` | 插件行与导入/超时配置 |
 | `locale/{zh,en}.json` | 插件管理器标题与说明 |
-| `icon.svg` | 双聊天气泡图标 |
-| `test/` | 离线测试（合成导出 ZIP + 假的 DeepSeek 账号/下载） |
+| `icon.svg` | 两个聊天气泡图标 |
+| `test/` | 25 个离线测试（假 fetch、假账号、假 App 登录数据） |
 
 ## 测试
 
@@ -113,4 +128,4 @@ cd /root/dsh/dsh-deepseek-web
 node --test test/*.test.mjs
 ```
 
-测试覆盖：ZIP 读取与导出索引校验、当前分支选择、标题/正文搜索与多词匹配、消息 Markdown 渲染、缓存命中不重复导出、切换登录后自动失效并重新同步、导出未完成时的等待/报错，以及缺少账号服务时的提示。测试不访问真实 DeepSeek 接口；需要系统有 `zip` 命令来生成合成导出包。
+测试覆盖：网页列表游标、账号身份校验（忽略服务端回显 token）、认证错误不泄漏 token、历史接口绑定校验、SSE 分片解析与提前取消、当前分支选择、`get` 分页和长消息截断提示、搜索流分组/思考过滤/上限、MMKV 账号隔离、tokenFile 解析、自动导入、认证失效重试一次、DSH 账号切换后的重新匹配、缺少 DSH 登录时的报错，以及工具层 `status/login/logout/list/search/get` 的完整调用。测试不访问真实 DeepSeek 接口，也不需要 root 或 DeepSeek App。

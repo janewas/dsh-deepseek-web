@@ -1,14 +1,14 @@
-# DeepSeek website chat history for the DSH account.
+# DeepSeek website chats for the DSH account.
 #
-# The Host plugin reuses the DeepSeek account already signed in to DSH to
-# request the account's chat-history export and exposes the read-only
-# deepseek_web tool. The cache directory holds the latest export (full chat
-# contents) and should stay private to the user.
+# The Host plugin reads chat.deepseek.com's live conversation list, search
+# stream and message history. DSH's DeepSeek Platform grant is rejected by the
+# chat website, so the plugin imports the website login that the DeepSeek
+# Android app already holds for the same account. No chat export is downloaded
+# and no chat history is cached by this plugin.
 - insert:
     - id: deepseek-web
       name: '@local/dsh-deepseek-web'
       config:
-        cacheDirectory: !!js dshHomePath('cache', 'dsh-deepseek-web')
-        maxArchiveBytes: 1073741824
-        syncWaitSeconds: 60
-        pollIntervalMs: 2000
+        deviceSshHost: termux
+        appImport: true
+        requestTimeoutMs: 30000
