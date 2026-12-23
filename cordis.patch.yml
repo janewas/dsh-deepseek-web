@@ -1,0 +1,14 @@
+# DeepSeek website chat history for the DSH account.
+#
+# The Host plugin reuses the DeepSeek account already signed in to DSH to
+# request the account's chat-history export and exposes the read-only
+# deepseek_web tool. The cache directory holds the latest export (full chat
+# contents) and should stay private to the user.
+- insert:
+    - id: deepseek-web
+      name: '@local/dsh-deepseek-web'
+      config:
+        cacheDirectory: !!js dshHomePath('cache', 'dsh-deepseek-web')
+        maxArchiveBytes: 1073741824
+        syncWaitSeconds: 60
+        pollIntervalMs: 2000

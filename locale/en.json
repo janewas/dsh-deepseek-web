@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DeepSeek web chats",
+    "description": "Read-only access to the chat history of the DeepSeek website (chat.deepseek.com) through the DeepSeek account already signed in to DSH, with no separate website login or cookie import. The deepseek_web tool lists recent conversations and filters titles (list), searches message text (search), reads a conversation with pagination and optional thinking/tool steps (get), requests and caches the latest export (sync), and reports sign-in and cache state (status). A first query without a cache syncs automatically; later queries read the local export snapshot, so run sync or pass refresh=true for newer website chats. Switching the DeepSeek sign-in stops using the previous cache. The cache holds full chat contents under cache/dsh-deepseek-web in the DSH home directory and is readable only by the local user. The plugin is read-only and never sends, edits or deletes website chats; DeepSeek may rate-limit exports and reuse the most recent one."
+  }
+}
