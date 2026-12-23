@@ -138,6 +138,52 @@ async function collectListPage(client, options) {
   }
 }
 
+/**
+ * Supplement a sparse message search with title matches. This reuses the
+ * live conversation list; it only runs when fewer than `limit` conversations
+ * already have message hits.
+ */
+async function scanTitleMatches(client, options) {
+  const { terms, limit, exclude, signal } = options
+  const matched = []
+  const seen = new Set(exclude)
+  let scanned = 0
+  let cursor
+  let hasMore = false
+  let pages = 0
+  for (; pages < MAX_LIST_PAGES; pages++) {
+    const page = await client.listPage({ count: LIST_PAGE_SIZE, cursor, signal })
+    for (const session of page.sessions) {
+      if (seen.has(session.id)) continue
+      seen.add(session.id)
+      scanned++
+      const title = session.title.toLowerCase()
+      if (terms.every((term) => title.includes(term))) matched.push(session)
+    }
+    hasMore = page.hasMore
+    if (matched.length >= limit) {
+      hasMore = hasMore || matched.length > limit
+      break
+    }
+    if (!page.hasMore || page.last === null || page.last.updatedAtSeconds === null) {
+      hasMore = false
+      break
+    }
+    cursor = page.last
+    signal?.throwIfAborted()
+  }
+  return {
+    items: matched.slice(0, limit).map((session) => ({
+      id: session.id,
+      title: cleanTitle(session.title),
+      titleMatched: true,
+      matches: [],
+    })),
+    hasMore: hasMore || matched.length > limit,
+    scanned,
+  }
+}
+
 async function runList(args, exec, manager) {
   const query = stringArg(args.query, '', 'query').trim()
   const limit = integerArg(args.limit, 20, 1, 50, 'limit')
@@ -168,12 +214,29 @@ async function runSearch(args, exec, manager) {
   const limit = integerArg(args.limit, 10, 1, 50, 'limit')
   const includeThinking = booleanArg(args.includeThinking, false, 'includeThinking')
   const result = await manager.withSession(
-    (client) => searchConversations(client, {
-      query: query.trim(),
-      limit,
-      includeThinking,
-      signal: exec?.signal,
-    }),
+    async (client) => {
+      const content = await searchConversations(client, {
+        query: query.trim(),
+        limit,
+        includeThinking,
+        signal: exec?.signal,
+      })
+      const terms = titleTerms(query)
+      if (content.returned >= limit || terms.length === 0) return content
+      const titles = await scanTitleMatches(client, {
+        terms,
+        limit: limit - content.returned,
+        exclude: content.items.map((item) => item.id),
+        signal: exec?.signal,
+      })
+      if (titles.items.length === 0) return content
+      return {
+        ...content,
+        returned: content.returned + titles.items.length,
+        hasMore: content.hasMore || titles.hasMore,
+        items: [...content.items, ...titles.items],
+      }
+    },
     { signal: exec?.signal },
   )
   return jsonText({
@@ -255,8 +318,8 @@ export function apply(ctx, config = {}) {
     name: 'deepseek_web',
     description:
       '在线读取与 DSH 登录账号同步的 DeepSeek 网页端（chat.deepseek.com）聊天记录，不下载导出包、不在本地缓存聊天。' +
-      'action=status 查看 DSH 登录和网页登录态；action=login 同步网页登录态（默认从本机 DeepSeek App 的同一账号导入，也可传 tokenFile）；action=logout 只删除本插件保存的网页登录态；' +
-      'action=list 在线列出最近对话（可按标题 query 过滤）；action=search 使用网页端全文搜索接口在线搜索消息正文；action=get 在线读取一条对话（支持分页、从搜索命中的 messageId 开始、可选思考与工具过程）。' +
+      'action=status 查看 DSH 登录和网页登录态；action=login 同步网页登录态（默认从本机 DeepSeek App 的同一账号导入，也可传 tokenFile）；action=logout 删除本插件保存的网页登录态并暂停自动导入，直到再次 login；' +
+      'action=list 在线列出最近对话（可按标题 query 过滤）；action=search 先用网页端全文搜索查消息正文，正文命中不足时再用在线对话列表补标题命中；action=get 在线读取一条对话（支持分页、从搜索命中的 messageId 开始、可选思考与工具过程）。' +
       '首次查询缺少网页登录态时会自动从本机 DeepSeek App 同步并校验账号；切换 DSH 账号后会自动重新匹配，App 不是当前账号时需先用 login 提供该账号网页 userToken。',
     parameters: {
       type: 'object',
@@ -264,11 +327,11 @@ export function apply(ctx, config = {}) {
         action: {
           type: 'string',
           enum: ['status', 'login', 'logout', 'list', 'search', 'get'],
-          description: '要执行的操作。status：查看登录态；login：同步/更新网页登录；logout：删除本插件保存的网页登录；list：在线列出对话；search：在线全文搜索；get：在线读取对话。',
+          description: '要执行的操作。status：查看登录态；login：同步/更新网页登录；logout：删除本插件的网页登录并暂停自动导入，直到再次 login；list：在线列出对话；search：在线全文搜索；get：在线读取对话。',
         },
         query: {
           type: 'string',
-          description: 'list：按标题过滤（空格分隔的词需全部出现）；search：搜索消息正文（空格分隔的词需全部出现）。',
+          description: 'list：按标题过滤（空格分隔的词需全部出现）；search：搜索消息正文和标题（空格分隔的词需全部出现）。',
         },
         id: {
           type: 'string',

@@ -95,6 +95,13 @@ function makeFetch() {
       return jsonResponse({ code: 0, data: { biz_code: 0, biz_data: null } })
     }
     if (parsed.pathname === '/api/v0/index/query') {
+      const request = JSON.parse(init.body)
+      if (request.query === '旅行') {
+        return sseResponse([
+          'event: status\ndata: {"queried_seq_id":"0"}\n\n',
+          'event: close\ndata: {"close_reason":"success"}\n\n',
+        ].join(''))
+      }
       const item = {
         chat_session_id: 's1',
         message_id: 2,
@@ -213,6 +220,12 @@ test('deepseek_web reads live list, search, history and login through the DSH ac
     assert.match(search.items[0].matches[0].snippet, /热力学/)
     assert.ok(!JSON.stringify(search).includes(TOKEN))
 
+    const titleSearch = JSON.parse(await tool.execute({ action: 'search', query: '旅行' }, {}))
+    assert.equal(titleSearch.returned, 1)
+    assert.equal(titleSearch.items[0].id, 's2')
+    assert.equal(titleSearch.items[0].titleMatched, true)
+    assert.deepEqual(titleSearch.items[0].matches, [])
+
     const got = await tool.execute({ action: 'get', id: 's1', messageId: 2, includeThinking: true }, {})
     assert.match(got, /# 今晚聊的物理化学/)
     assert.match(got, /在线读取于/)
@@ -236,6 +249,10 @@ test('deepseek_web reads live list, search, history and login through the DSH ac
     assert.equal(logout.ok, true)
     assert.equal(logout.removed, true)
     assert.equal(records.has(SESSION_RECORD_KEY), false)
+    await assert.rejects(
+      () => tool.execute({ action: 'list' }, {}),
+      /自动导入已暂停/,
+    )
   } finally {
     globalThis.fetch = previousFetch
     await fs.rm(directory, { recursive: true, force: true })

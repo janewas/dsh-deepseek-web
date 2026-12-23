@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DeepSeek 网页聊天",
-    "description": "在线只读访问与 DSH 账号同步的 DeepSeek 网页端（chat.deepseek.com）聊天记录，不下载导出包、不缓存聊天。工具 deepseek_web 提供 status、login、list、search、get；网页端与 DSH 使用不同登录凭据，插件会自动从本机 DeepSeek App 同步同一账号的网页登录态并校验账号，也可用 tokenFile 手动提供。"
+    "description": "在线只读访问与 DSH 账号同步的 DeepSeek 网页端（chat.deepseek.com）聊天记录，不下载导出包、不缓存聊天。工具 deepseek_web 提供 status、login、logout、list、search、get；网页端与 DSH 使用不同登录凭据，插件会自动从本机 DeepSeek App 同步同一账号的网页登录态并校验账号，也可用 tokenFile 手动提供。读取到的聊天内容会作为工具结果进入当前会话记录。"
   }
 }

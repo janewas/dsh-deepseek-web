@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { SESSION_RECORD_KEY, DeepSeekSessionManager } from '../lib/session.js'
+import { PREFS_RECORD_KEY, SESSION_RECORD_KEY, DeepSeekSessionManager } from '../lib/session.js'
 
 const TOKEN_A = 'pretend-old-token-aaaaaaaaaaaa'
 const TOKEN_A2 = 'pretend-new-token-aaaaaaaaaaaa'
@@ -268,4 +268,36 @@ test('auto import can be disabled for tokenFile-only setups', async () => {
   const manager = makeManager({ credentials, appImport: false })
   await assert.rejects(() => manager.ensureSession({}), /尚未同步当前 DSH 账号/)
   await assert.rejects(() => manager.importFromApp('user-a'), /关闭了/)
+})
+
+test('logout pauses auto-import until an explicit login', async () => {
+  const credentials = makeCredentials([[SESSION_RECORD_KEY, record(TOKEN_A, 'user-a')]])
+  let readApp = 0
+  const manager = makeManager({
+    credentials,
+    appTokenReader: async () => {
+      readApp++
+      return makeMmkv()
+    },
+  })
+  const logout = await manager.logout()
+  assert.deepEqual(logout, { removed: true, autoImportSuppressed: true })
+  assert.equal(credentials.records.has(SESSION_RECORD_KEY), false)
+  assert.equal(credentials.records.has(PREFS_RECORD_KEY), true)
+  await assert.rejects(
+    () => manager.ensureSession({}),
+    /自动导入已暂停/,
+  )
+  assert.equal(readApp, 0)
+
+  const { fetchImpl } = makeFetch(
+    new Set([TOKEN_A2]),
+    { [TOKEN_A2]: { id: 'user-a', email: 'a***@example.test' } },
+  )
+  const loggedIn = await manager.login({ fetchImpl })
+  assert.equal(loggedIn.userId, 'user-a')
+  assert.equal(credentials.records.has(PREFS_RECORD_KEY), false)
+  assert.equal(readApp, 1)
+  const status = await manager.describeStatus({ fetchImpl })
+  assert.equal(status.webSession.valid, true)
 })

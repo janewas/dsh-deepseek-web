@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DeepSeek web chats",
-    "description": "Live, read-only access to DeepSeek website chats (chat.deepseek.com) for the account signed in to DSH, with no export download and no chat cache. The deepseek_web tool offers status, login, list, search and get. The website uses a different login credential from DSH, so the plugin automatically imports the same account's website login from the DeepSeek Android app and verifies its account, or accepts a tokenFile."
+    "description": "Live, read-only access to DeepSeek website chats (chat.deepseek.com) for the account signed in to DSH, with no export download and no chat cache. The deepseek_web tool offers status, login, logout, list, search and get. The website uses a different login credential from DSH, so the plugin automatically imports the same account's website login from the DeepSeek Android app and verifies its account, or accepts a tokenFile. Chat content returned by tools becomes part of the current session log."
   }
 }
